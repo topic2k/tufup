@@ -9,8 +9,11 @@ from urllib import parse
 
 import requests
 from requests.auth import AuthBase
+import tuf
+from tuf.api import exceptions as tuf_exceptions
 from tuf.api.exceptions import DownloadError, UnsignedMetadataError
 import tuf.ngclient
+from tuf.ngclient.fetcher import FetcherInterface
 
 from tufup.common import BinaryDiff, KEY_REQUIRED, Patcher, TargetMeta
 from tufup.utils.platform_specific import install_update
@@ -44,7 +47,14 @@ class Client(tuf.ngclient.Updater):
 
         for `session_auth` formats, see docs for `tufup.client.AuthRequestsFetcher`
         """
-        # tuf.ngclient.Updater.__init__ loads local root metadata automatically
+        # As of python-tuf v6.0.0, tuf.ngclient.Updater requires an explicit
+        # `bootstrap` argument: the trusted root metadata bytes used as trust
+        # anchor for initialization (see tufup issue #141). The tufup client
+        # ships a trusted `root.json` in the metadata_dir, so we read those
+        # bytes and use them for bootstrapping. If no local root.json exists
+        # yet, we fall back to `bootstrap=None` (which lets the Updater use the
+        # cached root.json, if any, and otherwise raises).
+        kwargs.setdefault('bootstrap', self._load_bootstrap_root(metadata_dir))
         super().__init__(
             metadata_dir=str(metadata_dir),
             metadata_base_url=metadata_base_url,
@@ -63,6 +73,42 @@ class Client(tuf.ngclient.Updater):
         self.new_targets: Optional[dict] = None
         self.downloaded_target_files = {}
         self.binary_diff = binary_diff
+
+    @staticmethod
+    def _load_bootstrap_root(metadata_dir: pathlib.Path) -> Optional[bytes]:
+        """Return the trusted (local) root metadata bytes, if available.
+
+        The tufup client is distributed with a trusted `root.json` file in the
+        metadata directory. These bytes are used as trust anchor to bootstrap
+        the tuf Updater (see tufup issue #141). If the file does not exist,
+        `None` is returned so the Updater falls back to the cached root.json.
+        """
+        root_path = pathlib.Path(metadata_dir) / 'root.json'
+        if root_path.exists():
+            return root_path.read_bytes()
+        return None
+
+    def _update_root_symlink(self) -> None:
+        """Point `root.json` at the current trusted root version.
+
+        As of python-tuf v6.0.0, the Updater keeps versioned root metadata in a
+        `root_history` sub-directory and creates a *symlink* `root.json` that
+        points to the current trusted `root_history/N.root.json`.
+
+        On Windows, however, creating symlinks generally requires elevated
+        privileges (or developer mode), which is typically not available for
+        stand-alone desktop applications. Because tufup specifically targets
+        stand-alone (Windows) applications, we override this method to copy the
+        current root metadata to `root.json` instead of creating a symlink.
+        This also matches tufup's historic behavior, where `root.json` was a
+        regular file. See tufup issue #141.
+        """
+        metadata_dir = pathlib.Path(self._dir)
+        linkname = metadata_dir / 'root.json'
+        version = self._trusted_set.root.version
+        current = metadata_dir / 'root_history' / f'{version}.root.json'
+        linkname.unlink(missing_ok=True)
+        shutil.copy(src=current, dst=linkname)
 
     @property
     def trusted_target_metas(self) -> list:
@@ -340,8 +386,130 @@ class Client(tuf.ngclient.Updater):
         # todo: clean up deprecated local archive
 
 
-class AuthRequestsFetcher(tuf.ngclient.RequestsFetcher):
-    # RequestsFetcher is public as of python-tuf v2.1.0 (see python-tuf #2277)
+class RequestsFetcher(FetcherInterface):
+    """An implementation of ``FetcherInterface`` based on the requests library.
+
+    python-tuf removed its built-in ``RequestsFetcher`` in v6.0.0 (in favor of
+    the urllib3-based fetcher). Since tufup relies on the requests library for
+    its per-session authentication feature (see ``AuthRequestsFetcher``), we
+    vendor the last requests-based implementation here (based on python-tuf
+    v5.1.0). See tufup issue #141.
+
+    Attributes:
+        socket_timeout: Timeout in seconds, used for both initial connection
+            delay and the maximum delay between bytes received.
+        chunk_size: Chunk size in bytes used when downloading.
+    """
+
+    def __init__(
+        self,
+        socket_timeout: int = 30,
+        chunk_size: int = 400000,
+        app_user_agent: Optional[str] = None,
+    ) -> None:
+        # NOTE: We use a separate requests.Session per scheme+hostname
+        # combination, in order to reuse connections to the same hostname to
+        # improve efficiency, but avoiding sharing state between different
+        # hosts-scheme combinations to minimize subtle security issues.
+        # Some cookies may not be HTTP-safe.
+        self._sessions: Dict[Tuple[str, str], requests.Session] = {}
+
+        # Default settings
+        self.socket_timeout: int = socket_timeout  # seconds
+        self.chunk_size: int = chunk_size  # bytes
+        self.app_user_agent = app_user_agent
+
+    def _fetch(self, url: str) -> Iterator[bytes]:
+        """Fetch the contents of HTTP/HTTPS url from a remote server.
+
+        Args:
+            url: URL string that represents a file location.
+
+        Raises:
+            exceptions.SlowRetrievalError: Timeout occurs while receiving
+                data.
+            exceptions.DownloadHTTPError: HTTP error code is received.
+
+        Returns:
+            Bytes iterator
+        """
+        # Get a customized session for each new schema+hostname combination.
+        session = self._get_session(url)
+
+        # Get the requests.Response object for this URL.
+        #
+        # Defer downloading the response body with stream=True.
+        # Always set the timeout. This timeout value is interpreted by
+        # requests as:
+        #  - connect timeout (max delay before first byte is received)
+        #  - read (gap) timeout (max delay between bytes received)
+        try:
+            response = session.get(
+                url, stream=True, timeout=self.socket_timeout
+            )
+        except requests.exceptions.Timeout as e:
+            raise tuf_exceptions.SlowRetrievalError from e
+
+        # Check response status.
+        try:
+            response.raise_for_status()
+        except requests.HTTPError as e:
+            response.close()
+            status = e.response.status_code
+            raise tuf_exceptions.DownloadHTTPError(str(e), status) from e
+
+        return self._chunks(response)
+
+    def _chunks(self, response: 'requests.Response') -> Iterator[bytes]:
+        """A generator function to be returned by fetch.
+
+        This way the caller of fetch can differentiate between connection
+        and actual data download.
+        """
+        try:
+            yield from response.iter_content(self.chunk_size)
+        except (
+            requests.exceptions.ConnectionError,
+            requests.exceptions.Timeout,
+        ) as e:
+            raise tuf_exceptions.SlowRetrievalError from e
+        finally:
+            response.close()
+
+    def _get_session(self, url: str) -> requests.Session:
+        """Return a different customized requests.Session per schema+hostname
+        combination.
+
+        Raises:
+            exceptions.DownloadError: When there is a problem parsing the url.
+        """
+        # Use a different requests.Session per schema+hostname combination, to
+        # reuse connections while minimizing subtle security issues.
+        parsed_url = parse.urlparse(url)
+
+        if not parsed_url.scheme:
+            raise tuf_exceptions.DownloadError(f'Failed to parse URL {url}')
+
+        session_index = (parsed_url.scheme, parsed_url.hostname or '')
+        session = self._sessions.get(session_index)
+
+        if not session:
+            session = requests.Session()
+            self._sessions[session_index] = session
+
+            ua = f"python-tuf/{tuf.__version__} {session.headers['User-Agent']}"
+            if self.app_user_agent is not None:
+                ua = f'{self.app_user_agent} {ua}'
+            session.headers['User-Agent'] = ua
+
+            logger.debug('Made new session %s', session_index)
+        else:
+            logger.debug('Reusing session %s', session_index)
+
+        return session
+
+
+class AuthRequestsFetcher(RequestsFetcher):
     def __init__(
         self,
         session_auth: Optional[Dict[str, Union[Tuple[str, str], AuthBase]]] = None,

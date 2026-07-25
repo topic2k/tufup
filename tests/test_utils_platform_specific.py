@@ -188,7 +188,10 @@ class UtilsTests(TempDirTestCase):
         # a log file should exist
         log_file_path = self.dst_dir / log_file_name
         self.assertTrue(log_file_path.exists())
-        log_file_content = log_file_path.read_text()
+        # note: robocopy writes its log using the console (OEM) code page, which
+        # is not necessarily decodable using the platform default encoding
+        # (e.g. cp1252 on some Windows locales), so we decode leniently here
+        log_file_content = log_file_path.read_text(errors='replace')
         self.assertTrue(log_file_content)
 
     @unittest.skipIf(
@@ -205,7 +208,8 @@ class UtilsTests(TempDirTestCase):
         self.run_dummy_app(extra_kwargs_strings=extra_kwargs_strings)
         # a log file should exist
         log_file_path = self.dst_dir / log_file_name
-        self.assertTrue(log_file_path.read_text())
+        # decode leniently (see note in test_install_update_log_file)
+        self.assertTrue(log_file_path.read_text(errors='replace'))
 
     @unittest.skipIf(
         condition=not ON_WINDOWS, reason='windows batch files are windows only'

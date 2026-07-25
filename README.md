@@ -37,6 +37,10 @@ The example repository shows how to integrate the `tufup` client into your app, 
 
 >NOTE: Although the tufup-example repository uses PyInstaller to bundle an application, `tufup` can be used with ***any*** type of application bundle, even plain python scripts.  
 
+## Upgrading tufup
+
+If you are upgrading an existing project from an older `tufup` release (based on `python-tuf` 4 or earlier) to the current release (built on `python-tuf` 7), please read the [upgrade guide][23]. It describes the breaking changes (most notably the new key file format) and how to migrate your repository and client.
+
 ## Questions and Issues
 
 If you have questions about `tufup`, or need help getting started, please start a [new Q&A discussion][22], or post a question on [Stack Overflow][13].
@@ -210,3 +214,4 @@ A custom, platform *de*pendent, installation procedure can be specified via the 
 [20]: https://packaging.pypa.io/en/stable/version.html#packaging.version.Version
 [21]: https://github.com/dennisvang/tufup/blob/master/src/tufup/client.py
 [22]: https://github.com/dennisvang/tufup/discussions/new?category=q-a
+[23]: https://github.com/dennisvang/tufup/blob/master/UPGRADING.md

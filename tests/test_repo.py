@@ -9,11 +9,7 @@ from tempfile import TemporaryDirectory
 from time import sleep
 from unittest.mock import Mock, patch
 
-from securesystemslib.interface import (
-    generate_and_write_unencrypted_ed25519_keypair,
-    generate_and_write_ed25519_keypair,
-    import_ed25519_publickey_from_file,
-)
+from securesystemslib.signer import SSlibKey
 from tuf.api.metadata import (
     Metadata,
     Role,
@@ -52,6 +48,13 @@ DUMMY_SSL_KEY = {
         'public': '93032b5804ba40a725145171193782bdfa30038584715546aea3228ea8018e46'
     },
 }
+# SSlibKey object equivalent of DUMMY_SSL_KEY (securesystemslib >= 1.0.0)
+DUMMY_SSL_KEY_OBJ = SSlibKey(
+    keyid=DUMMY_SSL_KEY['keyid'],
+    keytype=DUMMY_SSL_KEY['keytype'],
+    scheme=DUMMY_SSL_KEY['scheme'],
+    keyval=dict(DUMMY_SSL_KEY['keyval']),
+)
 DUMMY_ROOT = Root(
     version=1,
     spec_version='1.0',
@@ -139,23 +142,23 @@ class KeysTests(TempDirTestCase):
         for role_name in TOP_LEVEL_ROLE_NAMES:
             private_key_filename = Keys.filename_pattern.format(key_name=role_name)
             file_path = self.temp_dir_path / private_key_filename
-            generate_and_write_unencrypted_ed25519_keypair(filepath=str(file_path))
+            Keys.create_key_pair(private_key_path=file_path, encrypted=False)
         # test
         keys = Keys(dir_path=self.temp_dir_path)
         for role_name in TOP_LEVEL_ROLE_NAMES:
-            self.assertIsInstance(getattr(keys, role_name)[0], dict)
+            self.assertIsInstance(getattr(keys, role_name)[0], SSlibKey)
 
     def test_init_and_import_all_public_keys_with_key_map(self):
         # create a single key-pair
         key_name = 'single'
         private_key_filename = Keys.filename_pattern.format(key_name=key_name)
         file_path = self.temp_dir_path / private_key_filename
-        generate_and_write_unencrypted_ed25519_keypair(filepath=str(file_path))
+        Keys.create_key_pair(private_key_path=file_path, encrypted=False)
         key_map = {role_name: [key_name] for role_name in TOP_LEVEL_ROLE_NAMES}
         # test
         keys = Keys(dir_path=self.temp_dir_path, key_map=key_map)
         for role_name in TOP_LEVEL_ROLE_NAMES:
-            self.assertIsInstance(getattr(keys, role_name)[0], dict)
+            self.assertIsInstance(getattr(keys, role_name)[0], SSlibKey)
             # all keys should be equal
             self.assertEqual(keys.root, getattr(keys, role_name))
 
@@ -166,13 +169,13 @@ class KeysTests(TempDirTestCase):
         for role_name in TOP_LEVEL_ROLE_NAMES:
             private_key_filename = Keys.filename_pattern.format(key_name=role_name)
             file_path = self.temp_dir_path / private_key_filename
-            generate_and_write_unencrypted_ed25519_keypair(filepath=str(file_path))
+            Keys.create_key_pair(private_key_path=file_path, encrypted=False)
         # test
         for role_name in TOP_LEVEL_ROLE_NAMES:
             self.assertFalse(getattr(keys, role_name))
         keys.import_all_public_keys()
         for role_name in TOP_LEVEL_ROLE_NAMES:
-            self.assertIsInstance(getattr(keys, role_name)[0], dict)
+            self.assertIsInstance(getattr(keys, role_name)[0], SSlibKey)
 
     def test_import_public_key(self):
         # create dummy key with name differing from role name
@@ -180,7 +183,7 @@ class KeysTests(TempDirTestCase):
         role_name = 'targets'
         private_key_filename = Keys.filename_pattern.format(key_name=key_name)
         file_path = self.temp_dir_path / private_key_filename
-        generate_and_write_unencrypted_ed25519_keypair(filepath=str(file_path))
+        Keys.create_key_pair(private_key_path=file_path, encrypted=False)
         # test
         keys = Keys(dir_path=self.temp_dir_path)
         keys.import_public_key(role_name=role_name, key_name=key_name)
@@ -229,7 +232,7 @@ class KeysTests(TempDirTestCase):
         key_name = 'dummy'
         private_key_filename = Keys.filename_pattern.format(key_name=key_name)
         private_key_path = self.temp_dir_path / private_key_filename
-        generate_and_write_unencrypted_ed25519_keypair(filepath=str(private_key_path))
+        Keys.create_key_pair(private_key_path=private_key_path, encrypted=False)
         original_private_key = private_key_path.read_bytes()
         with patch('builtins.input', Mock(return_value='n')):
             Keys.create_key_pair(private_key_path=private_key_path, encrypted=False)
@@ -240,7 +243,7 @@ class KeysTests(TempDirTestCase):
         # test empty
         self.assertFalse(keys.public())
         # set a dummy key value
-        keys.root = [DUMMY_SSL_KEY]
+        keys.root = [DUMMY_SSL_KEY_OBJ]
         # test
         self.assertIn(DUMMY_SSL_KEY['keyid'], keys.public().keys())
 
@@ -249,7 +252,7 @@ class KeysTests(TempDirTestCase):
         # test empty
         self.assertSetEqual(set(TOP_LEVEL_ROLE_NAMES), set(keys.roles().keys()))
         # set a dummy key value
-        keys.root = [DUMMY_SSL_KEY]
+        keys.root = [DUMMY_SSL_KEY_OBJ]
         # test
         self.assertIn('root', keys.roles().keys())
 
@@ -257,7 +260,7 @@ class KeysTests(TempDirTestCase):
         # prepare
         keys = Keys(dir_path=self.temp_dir_path, thresholds=DUMMY_THRESHOLDS)
         for role_name in TOP_LEVEL_ROLE_NAMES:
-            setattr(keys, role_name, [DUMMY_SSL_KEY])
+            setattr(keys, role_name, [DUMMY_SSL_KEY_OBJ])
         # test
         roles = keys.roles()
         for key, value in roles.items():
@@ -422,15 +425,10 @@ class RolesTests(TempDirTestCase):
         with patch('getpass.getpass', Mock(return_value=password)):
             for index in range(signature_count):
                 private_key_path = self.temp_dir_path / f'{index}.{role_name}'
-                # create key pair
-                if index == 0:
-                    generate_and_write_unencrypted_ed25519_keypair(
-                        filepath=str(private_key_path)
-                    )
-                else:
-                    generate_and_write_ed25519_keypair(
-                        password=password, filepath=str(private_key_path)
-                    )
+                # create key pair (index 0 unencrypted, others encrypted)
+                Keys.create_key_pair(
+                    private_key_path=private_key_path, encrypted=index != 0
+                )
                 # test
                 roles.sign_role(role_name=role_name, private_key_path=private_key_path)
         self.assertEqual(signature_count, len(roles.root.signatures))
@@ -759,9 +757,7 @@ class RepositoryTests(TempDirTestCase):
         new_public_key_path = Keys.create_key_pair(
             private_key_path=new_private_key_path, encrypted=False
         )
-        new_key_id = import_ed25519_publickey_from_file(
-            filepath=str(new_public_key_path)
-        )['keyid']
+        new_key_id = tufup.repo._read_public_key(new_public_key_path).keyid
         # test
         expected_key_count = len(key_map[role_name])
         repo.replace_key(
@@ -801,9 +797,7 @@ class RepositoryTests(TempDirTestCase):
         new_public_key_path = Keys.create_key_pair(
             private_key_path=new_private_key_path, encrypted=False
         )
-        new_key_id = import_ed25519_publickey_from_file(
-            filepath=str(new_public_key_path)
-        )['keyid']
+        new_key_id = tufup.repo._read_public_key(new_public_key_path).keyid
         # test
         role_name = 'root'
         repo.add_key(
