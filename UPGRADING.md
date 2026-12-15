@@ -25,8 +25,8 @@ fetcher.
 
 ## Dependency and platform changes
 
-- **Python:** support for Python 3.8 has been dropped. Python **3.9 or newer**
-  is now required.
+- **Python:** support for Python 3.8 has been dropped. Python **3.10 or newer**
+  is now required because `python-tuf` 7 requires it.
 - **`tuf`:** pinned to `7.0.*` (was `4.0.*`).
 - **`securesystemslib`:** now requires `>=1.0.0`, and the `pynacl` extra is no
   longer used (only the `crypto` extra is needed).
@@ -144,7 +144,7 @@ normal update cycle.
 ## Upgrade checklist
 
 1. Back up your keystore and repository metadata.
-2. Ensure you are on Python 3.9 or newer.
+2. Ensure you are on Python 3.10 or newer.
 3. Upgrade `tufup` (and let it pull in `tuf==7.0.*`,
    `securesystemslib>=1.0.0`, and `requests`).
 4. Migrate your keys (Option A: rotate, recommended — or Option B: convert).
