@@ -10,11 +10,12 @@
 # add these directories to sys.path here. If the directory is relative to the
 # documentation root, use os.path.abspath to make it absolute, like shown here.
 #
-from datetime import date
-import tufup
-from urllib import parse
 import pathlib
 import sys
+from datetime import date
+from urllib import parse
+
+import tufup
 
 try:
     import tomllib as toml  # part of standard library for python >=3.11

@@ -32,7 +32,7 @@ def main(args=None):
     # process command
     try:
         options.func(options)
-    except Exception:  # noqa
+    except Exception:
         logger.exception(f'Failed to process command: {args}')
 
 

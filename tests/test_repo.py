@@ -1,39 +1,39 @@
 import copy
-import tarfile
-import unittest
-from datetime import date, datetime, timedelta
 import json
 import logging
 import pathlib
+import tarfile
+import unittest
+from datetime import date, datetime, timedelta, timezone
 from tempfile import TemporaryDirectory
 from time import sleep
 from unittest.mock import Mock, patch
 
 from securesystemslib.signer import SSlibKey
 from tuf.api.metadata import (
+    TOP_LEVEL_ROLE_NAMES,
     Metadata,
     Role,
     Root,
-    Targets,
     Snapshot,
-    Timestamp,
     TargetFile,
-    TOP_LEVEL_ROLE_NAMES,
+    Targets,
+    Timestamp,
 )
 
-from tests import TempDirTestCase, TEST_REPO_DIR
-from tufup.common import DefaultBinaryDiff, KEY_REQUIRED, TargetMeta
 import tufup.repo  # for patching
+from tests import TEST_REPO_DIR, TempDirTestCase
+from tufup.common import KEY_REQUIRED, DefaultBinaryDiff, TargetMeta
 from tufup.repo import (
+    SUFFIX_PATCH,
+    SUFFIX_PUB,
     Base,
-    get_binary_diff_class,
-    in_,
     Keys,
-    make_gztar_archive,
     Repository,
     Roles,
-    SUFFIX_PUB,
-    SUFFIX_PATCH,
+    get_binary_diff_class,
+    in_,
+    make_gztar_archive,
 )
 from tufup.utils.platform_specific import ON_WINDOWS
 
@@ -59,29 +59,42 @@ DUMMY_ROOT = Root(
     version=1,
     spec_version='1.0',
     expires=datetime.now() + timedelta(days=1),
-    keys=dict(),
+    keys={},
     roles={
         role_name: Role(keyids=[], threshold=1) for role_name in TOP_LEVEL_ROLE_NAMES
     },
     consistent_snapshot=False,
 )
-DUMMY_EXPIRATION_DAYS = dict(root=1000, targets=100, snapshot=10, timestamp=1)
-DUMMY_PRIVATE_KEY_PATHS = dict(
-    (role_name, [pathlib.Path('dummy', role_name)])
+DUMMY_EXPIRATION_DAYS = {'root': 1000, 'targets': 100, 'snapshot': 10, 'timestamp': 1}
+DUMMY_PRIVATE_KEY_PATHS = {
+    role_name: [pathlib.Path('dummy', role_name)]
     for role_name in TOP_LEVEL_ROLE_NAMES
-)
-DUMMY_KEY_MAP = dict(
-    root=['root_one', 'root_two'],
-    targets=['targets'],
-    snapshot=['snapshot'],
-    timestamp=['timestamp'],
-)
-DUMMY_THRESHOLDS = dict(root=4, targets=3, snapshot=2, timestamp=1)
+}
+DUMMY_KEY_MAP = {
+    'root': ['root_one', 'root_two'],
+    'targets': ['targets'],
+    'snapshot': ['snapshot'],
+    'timestamp': ['timestamp'],
+}
+DUMMY_THRESHOLDS = {'root': 4, 'targets': 3, 'snapshot': 2, 'timestamp': 1}
 
 
 class ModuleTests(TempDirTestCase):
     def test_in_(self):
-        self.assertIsInstance(in_(days=1), datetime)
+        expiration = in_(days=1)
+        self.assertIsInstance(expiration, datetime)
+        self.assertEqual(timezone.utc, expiration.tzinfo)
+        self.assertEqual(0, expiration.microsecond)
+
+    def test_in_utc_day_boundary(self):
+        now = datetime(2026, 12, 31, 23, 59, 45, 654321, tzinfo=timezone.utc)
+        with patch('tufup.repo.datetime') as mock_datetime:
+            mock_datetime.now.return_value = now
+            expiration = in_(days=0.01)
+        mock_datetime.now.assert_called_once_with(timezone.utc)
+        self.assertEqual(
+            datetime(2027, 1, 1, 0, 14, 9, tzinfo=timezone.utc), expiration
+        )
 
     def test_make_gztar_archive(self):
         app_name = 'test'
@@ -344,7 +357,7 @@ class RolesTests(TempDirTestCase):
     def test_add_or_update_target(self):
         # prepare
         roles = Roles(dir_path=self.temp_dir_path)
-        roles.targets = Mock(signed=Mock(targets=dict()))
+        roles.targets = Mock(signed=Mock(targets={}))
         # test (path must exist)
         filename = 'my_app.tar.gz'
         local_target_path = self.temp_dir_path / filename
@@ -369,7 +382,7 @@ class RolesTests(TempDirTestCase):
         # ensure update did not create new items
         self.assertEqual(2, len(roles.targets.signed.targets))
         # test (custom)
-        custom = dict(something='whatever')
+        custom = {'something': 'whatever'}
         roles.add_or_update_target(local_path=local_target_path, custom=custom)
         self.assertEqual(custom, roles.targets.signed.targets[filename].custom)
 
@@ -397,7 +410,7 @@ class RolesTests(TempDirTestCase):
     def test_add_public_key(self):
         # prepare
         roles = Roles(dir_path=self.temp_dir_path)
-        roles.root = Mock(signed=Mock(roles=dict(), add_key=Mock()))
+        roles.root = Mock(signed=Mock(roles={}, add_key=Mock()))
         public_key_path = self.temp_dir_path / 'targets_key.pub'
         public_key_path.write_text(json.dumps(DUMMY_SSL_KEY))
         # test
@@ -418,7 +431,7 @@ class RolesTests(TempDirTestCase):
     def test_sign_role(self):
         # prepare
         roles = Roles(dir_path=self.temp_dir_path)
-        roles.root = Metadata(signed=DUMMY_ROOT, signatures=dict())
+        roles.root = Metadata(signed=DUMMY_ROOT, signatures={})
         role_name = 'root'
         signature_count = 2
         password = 'mock-password'
@@ -461,7 +474,7 @@ class RolesTests(TempDirTestCase):
     def test_persist_role(self):
         # prepare
         roles = Roles(dir_path=self.temp_dir_path)
-        roles.root = Metadata(signed=DUMMY_ROOT, signatures=dict())
+        roles.root = Metadata(signed=DUMMY_ROOT, signatures={})
         expected_filenames = [f'{DUMMY_ROOT.version}.root.json', 'root.json']
         # test
         roles.persist_role(role_name='root')
@@ -557,7 +570,7 @@ class RepositoryTests(TempDirTestCase):
     @unittest.skipUnless(condition=ON_WINDOWS, reason='windows only')
     def test_save_config_windows_paths(self):
         # prepare
-        kwargs = dict(repo_dir='foo\\repo', keys_dir='bar\\keys')
+        kwargs = {'repo_dir': 'foo\\repo', 'keys_dir': 'bar\\keys'}
         repo = Repository(app_name='test', **kwargs)
         # test
         repo.save_config()
@@ -565,9 +578,9 @@ class RepositoryTests(TempDirTestCase):
         config_text = repo.get_config_file_path().read_text()
         print(config_text)
         config = json.loads(repo.get_config_file_path().read_text())
-        for key in kwargs.keys():
+        for key, value in kwargs.items():
             with self.subTest(msg=key):
-                self.assertEqual(kwargs[key].replace('\\', '/'), config[key])
+                self.assertEqual(value.replace('\\', '/'), config[key])
 
     def test_save_config_binary_diff(self):
         cases = [
@@ -588,24 +601,24 @@ class RepositoryTests(TempDirTestCase):
 
     def test_load_config(self):
         # file does not exist
-        self.assertEqual(dict(), Repository.load_config())
+        self.assertEqual({}, Repository.load_config())
         # file exists but invalid
         Repository.get_config_file_path().touch()
         # test
-        self.assertEqual(dict(), Repository.load_config())
+        self.assertEqual({}, Repository.load_config())
 
     @unittest.skipIf(condition=ON_WINDOWS, reason='posix only')
     def test_load_config_windows_paths(self):
         # prepare (mix windows paths and posix paths for convenience)
-        mock_config = dict(repo_dir='foo\\repo', keys_dir='/tmp/bar/keys')
+        mock_config = {'repo_dir': 'foo\\repo', 'keys_dir': '/tmp/bar/keys'}
         config_path = Repository.get_config_file_path()
         config_path.write_text(json.dumps(mock_config))
         print(config_path.read_text())
         # test
         config = Repository.load_config()
-        for key in mock_config.keys():
+        for key, value in mock_config.items():
             with self.subTest(msg=key):
-                self.assertEqual(mock_config[key].replace('\\', '/'), config[key])
+                self.assertEqual(value.replace('\\', '/'), config[key])
 
     def test_from_config(self):
         temp_dir = self.temp_dir_path.resolve()
@@ -622,16 +635,16 @@ class RepositoryTests(TempDirTestCase):
         for message, repo_dir, keys_dir in cases:
             with self.subTest(msg=message):
                 # prepare
-                config_data = dict(
-                    app_name='test',
-                    app_version_attr='my_app.__version__',
-                    repo_dir=repo_dir,
-                    keys_dir=keys_dir,
-                    key_map=dict(),
-                    encrypted_keys=[],
-                    expiration_days=dict(),
-                    thresholds=dict(),
-                )
+                config_data = {
+                    'app_name': 'test',
+                    'app_version_attr': 'my_app.__version__',
+                    'repo_dir': repo_dir,
+                    'keys_dir': keys_dir,
+                    'key_map': {},
+                    'encrypted_keys': [],
+                    'expiration_days': {},
+                    'thresholds': {},
+                }
                 Repository.get_config_file_path().write_text(
                     json.dumps(config_data, default=str)
                 )
@@ -644,7 +657,7 @@ class RepositoryTests(TempDirTestCase):
                 config_data['keys_dir'] = keys_dir_abs
                 self.assertEqual(
                     config_data,
-                    {key: getattr(repo, key) for key in config_data.keys()},
+                    {key: getattr(repo, key) for key in config_data},
                 )
                 self.assertTrue(mmock_load.called)
 
@@ -656,17 +669,17 @@ class RepositoryTests(TempDirTestCase):
         for binary_diff, expected in cases:
             with self.subTest(msg=binary_diff):
                 # prepare
-                config_data = dict(
-                    app_name='test',
-                    app_version_attr='my_app.__version__',
-                    repo_dir='repo',
-                    keys_dir='keystore',
-                    key_map=dict(),
-                    encrypted_keys=[],
-                    expiration_days=dict(),
-                    thresholds=dict(),
-                    binary_diff=binary_diff,
-                )
+                config_data = {
+                    'app_name': 'test',
+                    'app_version_attr': 'my_app.__version__',
+                    'repo_dir': 'repo',
+                    'keys_dir': 'keystore',
+                    'key_map': {},
+                    'encrypted_keys': [],
+                    'expiration_days': {},
+                    'thresholds': {},
+                    'binary_diff': binary_diff,
+                }
                 Repository.get_config_file_path().write_text(
                     json.dumps(config_data, default=str)
                 )
@@ -713,14 +726,10 @@ class RepositoryTests(TempDirTestCase):
             if path.suffix == '.json':
                 path.unlink()
         # reproduce issue #102
-        with self.assertRaises(Exception) as context:
+        with self.assertRaisesRegex(ValueError, 'No private keys found'):
             repo.initialize()
-        self.assertIn('no private keys found', str(context.exception).lower())
         # test fix
-        try:
-            repo.initialize(extra_key_dirs=[private_key_dir])
-        except Exception as e:
-            self.fail(msg=f'unexpected exception: {e}')
+        repo.initialize(extra_key_dirs=[private_key_dir])
 
     def test_refresh_expiration_date(self):
         repo = Repository(
@@ -829,7 +838,7 @@ class RepositoryTests(TempDirTestCase):
         repo.add_bundle(
             new_version=version,
             new_bundle_dir=bundle_dir,
-            custom_metadata=dict(whatever='something'),
+            custom_metadata={'whatever': 'something'},
             required=True,
         )
         self.assertTrue((repo.metadata_dir / 'targets.json').exists())
@@ -926,7 +935,7 @@ class RepositoryTests(TempDirTestCase):
         # if no signatures found
         for path in repo.keys_dir.iterdir():
             path.unlink()
-        with self.assertRaises(Exception):
+        with self.assertRaisesRegex(ValueError, 'No private keys found'):
             repo.threshold_sign(role_name=role_name, private_key_dirs=[repo.keys_dir])
 
     def test__load_keys_and_roles(self):

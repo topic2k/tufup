@@ -4,18 +4,17 @@ import logging
 import os
 import pathlib
 import shutil
-from typing import Optional
 import unittest
 from unittest.mock import Mock, patch
 
 import packaging.version
-from requests.auth import HTTPBasicAuth
 import tuf.api.exceptions
+from requests.auth import HTTPBasicAuth
 from tuf.ngclient import TargetFile
 
-from tests import TempDirTestCase, TEST_REPO_DIR
 import tufup.client
-from tufup.client import AuthRequestsFetcher, Client, SUFFIX_FAILED
+from tests import TEST_REPO_DIR, TempDirTestCase
+from tufup.client import SUFFIX_FAILED, AuthRequestsFetcher, Client
 from tufup.common import TargetMeta
 
 ROOT_FILENAME = 'root.json'
@@ -45,19 +44,19 @@ class ClientTests(TempDirTestCase):
             dst=self.metadata_dir / ROOT_FILENAME,
         )
         # kwargs for client initializer
-        self.client_kwargs = dict(
-            app_name='example_app',
-            app_install_dir=self.app_install_dir,
-            current_version='1.0',
-            metadata_dir=self.metadata_dir,
-            metadata_base_url='http://localhost:8000/metadata/',
-            target_dir=self.target_dir,
-            target_base_url='http://localhost:8000/targets/',
-            session_auth={'http://localhost:8000': ('username', 'password')},
-        )
+        self.client_kwargs = {
+            'app_name': 'example_app',
+            'app_install_dir': self.app_install_dir,
+            'current_version': '1.0',
+            'metadata_dir': self.metadata_dir,
+            'metadata_base_url': 'http://localhost:8000/metadata/',
+            'target_dir': self.target_dir,
+            'target_base_url': 'http://localhost:8000/targets/',
+            'session_auth': {'http://localhost:8000': ('username', 'password')},
+        }
 
     def mock_download_metadata(
-        self, rolename: str, length: int, version: Optional[int] = None
+        self, rolename: str, length: int, version: int | None = None
     ) -> bytes:
         if rolename == 'root':
             # indicate current root is newest version
@@ -181,7 +180,7 @@ class ClientTests(TempDirTestCase):
                     self.assertTrue(
                         all(
                             getattr(item, 'is_archive' if pre == 'a' else 'is_patch')
-                            for item in client.new_targets.keys()
+                            for item in client.new_targets
                         )
                     )
                     # verify that we can access custom metadata where needed
@@ -240,9 +239,10 @@ class ClientTests(TempDirTestCase):
         original_gz = client.current_archive_local_path.with_name('original.tar.gz')
         shutil.copy(src=client.current_archive_local_path, dst=original_gz)
         # decompress and recompress archive, as if it were reconstructed from patch
-        with gzip.open(original_gz, 'rb') as src:
-            with gzip.open(client.current_archive_local_path, 'wb') as dst:
-                dst.write(src.read())
+        with gzip.open(original_gz, 'rb') as src, gzip.open(
+            client.current_archive_local_path, 'wb'
+        ) as dst:
+            dst.write(src.read())
         # verify that the two .tar.gz files are indeed different (even though the
         # uncompressed .tar content is identical)
         self.assertFalse(
@@ -278,7 +278,7 @@ class ClientTests(TempDirTestCase):
     def test__apply_updates(self):
         client = self.get_refreshed_client()
         # copy files from test data to temporary client cache
-        client.downloaded_target_files = dict()
+        client.downloaded_target_files = {}
         for target_meta in client.trusted_target_metas:
             if target_meta.is_patch and str(target_meta.version) in ['2.0', '3.0rc0']:
                 src_path = TEST_REPO_DIR / 'targets' / target_meta.filename
@@ -311,7 +311,7 @@ class ClientTests(TempDirTestCase):
             with patch.object(
                 tufup.client.Patcher,
                 '_verify_tar_size_and_hash',
-                Mock(side_effect=Exception()),
+                Mock(side_effect=ValueError('verification failed: tar_hash mismatch')),
             ):
                 client._apply_updates(install=mock_install, skip_confirmation=True)
             mock_install.assert_not_called()
@@ -384,6 +384,14 @@ class AuthRequestsFetcherTests(unittest.TestCase):
             mock_hook.assert_called_with(
                 bytes_downloaded=bytes_downloaded, bytes_expected=bytes_expected
             )
+        new_mock_hook = Mock()
+        fetcher.attach_progress_hook(
+            hook=new_mock_hook, bytes_expected=bytes_expected
+        )
+        fetcher._progress(bytes_new=bytes_new)
+        new_mock_hook.assert_called_once_with(
+            bytes_downloaded=bytes_new, bytes_expected=bytes_expected
+        )
 
     def test__chunks_without_progress_hook(self):
         chunk_size = 10
@@ -397,11 +405,8 @@ class AuthRequestsFetcherTests(unittest.TestCase):
         fetcher = AuthRequestsFetcher()
         fetcher.chunk_size = chunk_size
         # _chunks should work even if attach_progress_hook was not called
-        try:
-            for __ in fetcher._chunks(response=mock_response):
-                pass
-        except Exception as e:
-            self.fail(msg=f'_chunks raised an unexpected exception: {e}')
+        for __ in fetcher._chunks(response=mock_response):
+            pass
 
     def test__chunks_with_progress_hook(self):
         chunk_size = 10

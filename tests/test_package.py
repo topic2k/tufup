@@ -1,7 +1,7 @@
 from unittest import TestCase
 
-from packaging.version import Version
 import tuf
+from packaging.version import Version
 
 
 class PackageTests(TestCase):

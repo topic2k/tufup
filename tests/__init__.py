@@ -2,8 +2,8 @@ import logging
 import os
 import pathlib
 import sys
-from tempfile import TemporaryDirectory
 import unittest
+from tempfile import TemporaryDirectory
 
 logger = logging.getLogger(__name__)
 

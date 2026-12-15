@@ -1,13 +1,13 @@
-from abc import ABC, abstractmethod
 import gzip
 import hashlib
 import logging
 import pathlib
 import re
-from typing import Dict, get_type_hints, Optional, TypedDict, Union
+from abc import ABC, abstractmethod
+from typing import TypedDict, get_type_hints
 
 import bsdiff4
-from packaging.version import Version, InvalidVersion
+from packaging.version import InvalidVersion, Version
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ def _immutable(value):
     return value
 
 
-class TargetMeta(object):
+class TargetMeta:
     filename_pattern = '{name}-{version}{suffix}'
     filename_regex = re.compile(
         r'^(?P<name>[\w-]+)-(?P<version>.+)(?P<suffix>\.tar\.gz|\.patch)$'
@@ -57,11 +57,11 @@ class TargetMeta(object):
 
     def __init__(
         self,
-        target_path: Union[None, str, pathlib.Path] = None,
-        name: Optional[str] = None,
-        version: Optional[str] = None,
-        is_archive: Optional[bool] = True,
-        custom: Optional[CustomMetadataDict] = None,
+        target_path: None | str | pathlib.Path = None,
+        name: str | None = None,
+        version: str | None = None,
+        is_archive: bool | None = True,
+        custom: CustomMetadataDict | None = None,
     ):
         """
         Initialize either with target_path, or with name, version, archive.
@@ -80,7 +80,7 @@ class TargetMeta(object):
             logger.critical(
                 f'invalid filename "{self.filename}": whitespace not allowed'
             )
-        self._custom = custom or dict(user=dict(), tufup=dict())
+        self._custom = custom or {'user': {}, 'tufup': {}}
 
     @property
     def custom(self) -> dict:
@@ -102,7 +102,7 @@ class TargetMeta(object):
             if get_type_hints(CustomMetadataDict).keys() != self._custom.keys():
                 return self._custom
             return self._custom.get(_key)
-        return dict()
+        return {}
 
     def __str__(self):
         return str(self.target_path_str)
@@ -140,13 +140,13 @@ class TargetMeta(object):
         return self.path.name
 
     @property
-    def name(self) -> Optional[str]:
+    def name(self) -> str | None:
         """The app name."""
         match_dict = self.parse_filename(self.filename)
         return match_dict.get('name')
 
     @property
-    def version(self) -> Optional[Version]:
+    def version(self) -> Version | None:
         match_dict = self.parse_filename(self.filename)
         try:
             version = Version(match_dict.get('version', ''))
@@ -156,7 +156,7 @@ class TargetMeta(object):
         return version
 
     @property
-    def suffix(self) -> Optional[str]:
+    def suffix(self) -> str | None:
         """Returns the filename suffix, either '.tar.gz', '.patch', or None."""
         match_dict = self.parse_filename(self.filename)
         return match_dict.get('suffix')
@@ -199,13 +199,11 @@ class BinaryDiff(ABC):
     @abstractmethod
     def diff(*, src_bytes: bytes, dst_bytes: bytes) -> bytes:
         """Create patch as the binary difference between source and destination data"""
-        pass
 
     @staticmethod
     @abstractmethod
     def patch(*, src_bytes: bytes, patch_bytes: bytes) -> bytes:
         """Apply binary patch to source data to recover destination data"""
-        pass
 
 
 class DefaultBinaryDiff(BinaryDiff):
@@ -215,12 +213,12 @@ class DefaultBinaryDiff(BinaryDiff):
     patch = bsdiff4.patch
 
 
-class Patcher(object):
+class Patcher:
     DEFAULT_HASH_ALGORITHM = 'sha256'
 
     @staticmethod
     def _get_tar_size_and_hash(
-        tar_content: Optional[bytes] = None, algorithm: str = DEFAULT_HASH_ALGORITHM
+        tar_content: bytes | None = None, algorithm: str = DEFAULT_HASH_ALGORITHM
     ) -> dict:
         """
         Determines the size and hash of the specified data.
@@ -231,25 +229,25 @@ class Patcher(object):
         hash_obj = getattr(hashlib, algorithm)()
         hash_obj.update(tar_content)
         # hexdigest returns digest as string
-        return dict(
-            tar_size=len(tar_content),
-            tar_hash=hash_obj.hexdigest(),
-            tar_hash_algorithm=algorithm,
-        )
+        return {
+            'tar_size': len(tar_content),
+            'tar_hash': hash_obj.hexdigest(),
+            'tar_hash_algorithm': algorithm,
+        }
 
     @classmethod
     def _verify_tar_size_and_hash(cls, tar_content: bytes, expected: dict):
         """
         Verifies that size and hash of data match the expected values.
 
-        Raises an exception if this is not the case.
+        Raises ValueError if this is not the case.
         """
         result = cls._get_tar_size_and_hash(
             tar_content=tar_content, algorithm=expected['tar_hash_algorithm']
         )
         for key in ['tar_size', 'tar_hash']:
             if result[key] != expected[key]:
-                raise Exception(f'verification failed: {key} mismatch')
+                raise ValueError(f'verification failed: {key} mismatch')
 
     @classmethod
     def diff_and_hash(
@@ -257,7 +255,7 @@ class Patcher(object):
         src_path: pathlib.Path,
         dst_path: pathlib.Path,
         patch_path: pathlib.Path,
-        binary_diff: Optional[type[BinaryDiff]] = None,
+        binary_diff: type[BinaryDiff] | None = None,
     ) -> dict:
         """
         Creates a patch file from the binary difference between source and destination
@@ -270,14 +268,13 @@ class Patcher(object):
         Returns a dict with size and hash of the *uncompressed* destination archive.
         """
         binary_diff = binary_diff or DefaultBinaryDiff
-        with gzip.open(src_path, mode='rb') as src_file:
-            with gzip.open(dst_path, mode='rb') as dst_file:
-                dst_tar_content = dst_file.read()
-                patch_path.write_bytes(
-                    binary_diff.diff(
-                        src_bytes=src_file.read(), dst_bytes=dst_tar_content
-                    )
-                )
+        with gzip.open(src_path, mode='rb') as src_file, gzip.open(
+            dst_path, mode='rb'
+        ) as dst_file:
+            dst_tar_content = dst_file.read()
+            patch_path.write_bytes(
+                binary_diff.diff(src_bytes=src_file.read(), dst_bytes=dst_tar_content)
+            )
         return cls._get_tar_size_and_hash(tar_content=dst_tar_content)
 
     @classmethod
@@ -285,8 +282,8 @@ class Patcher(object):
         cls,
         src_path: pathlib.Path,
         dst_path: pathlib.Path,
-        patch_targets: Dict[TargetMeta, pathlib.Path],
-        binary_diff: Optional[type[BinaryDiff]] = None,
+        patch_targets: dict[TargetMeta, pathlib.Path],
+        binary_diff: type[BinaryDiff] | None = None,
     ) -> None:
         """
         Applies one or more binary patch files to a source file in order to
@@ -320,7 +317,7 @@ class Patcher(object):
         # verify integrity of the final result (raises exception on failure)
         cls._verify_tar_size_and_hash(
             tar_content=tar_bytes,
-            expected=patch_meta.custom_internal,  # noqa
+            expected=patch_meta.custom_internal,
         )
         # compress .tar data into destination .tar.gz file
         with gzip.open(dst_path, mode='wb') as dst_file:

@@ -5,36 +5,36 @@ import logging
 import packaging.version
 from tuf.api.metadata import TOP_LEVEL_ROLE_NAMES
 
-from tufup.utils import log_print, input_bool, input_numeric, input_text, input_list
-from tufup.repo import get_binary_diff_class, Repository
+from tufup.repo import Repository, get_binary_diff_class
+from tufup.utils import input_bool, input_list, input_numeric, input_text, log_print
 
 logger = logging.getLogger(__name__)
 
-HELP = dict(
-    version='show version and exit',
-    common_key_dirs='Directories to search for private and/or public keys.',
-    targets_add=(
+HELP = {
+    'version': 'show version and exit',
+    'common_key_dirs': 'Directories to search for private and/or public keys.',
+    'targets_add': (
         'Add app bundle to the repository. Creates archive and patch from'
         ' bundle files.'
     ),
-    targets_add_app_version='Application version (PEP440 compliant)',
-    targets_add_bundle_dir='Directory containing application bundle.',
-    targets_add_skip_patch='Skip patch creation.',
-    targets_add_required='Mark release as "required".',
-    targets_add_meta='Specify custom metadata as a JSON object.',
-    targets_remove_latest='Remove latest app bundle from the repository.',
-    keys_subcommands='Optional commands to add or replace keys.',
-    keys_new_key_name='Name of new private key (public key gets .pub suffix).',
-    keys_role_name='Register public key for this role.',
-    keys_encrypted='New private key is (to be) encrypted.',
-    keys_create='Create a new key pair (private & public).',
-    keys_old_key_name='Revoke old public key, replace by new public key.',
-    sign_role_name='Name of role to be signed.',
-    sign_expiration_days=(
+    'targets_add_app_version': 'Application version (PEP440 compliant)',
+    'targets_add_bundle_dir': 'Directory containing application bundle.',
+    'targets_add_skip_patch': 'Skip patch creation.',
+    'targets_add_required': 'Mark release as "required".',
+    'targets_add_meta': 'Specify custom metadata as a JSON object.',
+    'targets_remove_latest': 'Remove latest app bundle from the repository.',
+    'keys_subcommands': 'Optional commands to add or replace keys.',
+    'keys_new_key_name': 'Name of new private key (public key gets .pub suffix).',
+    'keys_role_name': 'Register public key for this role.',
+    'keys_encrypted': 'New private key is (to be) encrypted.',
+    'keys_create': 'Create a new key pair (private & public).',
+    'keys_old_key_name': 'Revoke old public key, replace by new public key.',
+    'sign_role_name': 'Name of role to be signed.',
+    'sign_expiration_days': (
         'Set expiration date as number of days from today. Metadata version '
         'and expiration date for dependent roles will also be updated.'
     ),
-)
+}
 
 
 def json_object(arg: str) -> dict:
@@ -42,7 +42,7 @@ def json_object(arg: str) -> dict:
     value = json.loads(arg)
     if not isinstance(value, dict):
         # arg must represent a JSON object, which corresponds with a python dict
-        raise ValueError
+        raise TypeError('JSON value must be an object')
     return value
 
 
