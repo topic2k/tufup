@@ -1,10 +1,12 @@
 # tufup
 
-![Build](https://github.com/dennisvang/tufup/actions/workflows/python-package.yml/badge.svg)
+[![Build](https://github.com/topic2k/tufup7/actions/workflows/test.yml/badge.svg)](https://github.com/topic2k/tufup7/actions/workflows/test.yml)
 [![PyPI](https://img.shields.io/pypi/v/tufup)](https://pypi.org/project/tufup/)
 [![Documentation Status](https://readthedocs.org/projects/tufup/badge/?version=latest)](https://tufup.readthedocs.io/en/latest/?badge=latest)
 
 A simple software updater for stand-alone Python *applications*.
+
+The upstream project, [dennisvang/tufup](https://github.com/dennisvang/tufup), appears to be inactive at the moment. I created this fork to make a few updates, including support for `python-tuf` 7.
 
 ## Application updates and TUF
 
