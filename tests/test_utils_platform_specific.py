@@ -1,23 +1,23 @@
-import pathlib
-from getpass import getuser
 import os
+import pathlib
 import subprocess
 import sys
 import tempfile
 import textwrap
-from time import sleep
 import unittest
+from getpass import getuser
+from time import sleep
 from unittest.mock import patch
 
-from tests import BASE_DIR, TempDirTestCase
 import tufup.utils.platform_specific as ps
+from tests import BASE_DIR, TempDirTestCase
 from tufup.utils.platform_specific import (
     ON_MAC,
     ON_WINDOWS,
     PLATFORM_SUPPORTED,
-    run_bat_as_admin,
     WIN_BATCH_PREFIX,
     WIN_BATCH_SUFFIX,
+    run_bat_as_admin,
 )
 
 _reason_platform_not_supported = (
@@ -65,7 +65,8 @@ class UtilsTests(TempDirTestCase):
         # run the dummy app in a separate process, which, in turn, will run
         # another process that moves the file
         completed_process = subprocess.run(
-            [sys.executable, self.src_file_path, self.src_dir, self.dst_dir]
+            [sys.executable, self.src_file_path, self.src_dir, self.dst_dir],
+            check=False,
         )
         print(sys.executable)
         completed_process.check_returncode()

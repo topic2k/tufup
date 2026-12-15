@@ -1,7 +1,7 @@
 import pathlib
 from unittest import TestCase
 
-from tests import _create_cwd_change_generator, TempDirTestCase
+from tests import TempDirTestCase, _create_cwd_change_generator
 
 
 class CreateToggleGeneratorTests(TestCase):

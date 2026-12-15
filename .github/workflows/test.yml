@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
         # see currently supported releases: https://devguide.python.org/versions/
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
 
@@ -66,3 +66,48 @@ jobs:
       - name: Test with unittest
         run: |
           python -m unittest
+
+  test-macos:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-26-intel]
+    env:
+      PYTHON_VERSIONS: |
+        3.10
+        3.11
+        3.12
+        3.13
+        3.14
+        3.15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Set up Python versions
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSIONS }}
+      - name: Test each Python version
+        shell: bash
+        run: |
+          failed=0
+          while IFS= read -r version; do
+            [ -n "$version" ] || continue
+            echo "::group::Python $version"
+            venv_path="$RUNNER_TEMP/venv-$version"
+            if ! "python$version" -m venv "$venv_path"; then
+              echo "::error::Failed to create virtual environment for Python $version"
+              failed=1
+            elif ! "$venv_path/bin/python" -m pip install --upgrade pip; then
+              echo "::error::Failed to upgrade pip for Python $version"
+              failed=1
+            elif ! "$venv_path/bin/python" -m pip install -r requirements.txt; then
+              echo "::error::Failed to install dependencies for Python $version"
+              failed=1
+            elif ! "$venv_path/bin/python" -m unittest; then
+              echo "::error::Tests failed for Python $version"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done <<< "$PYTHON_VERSIONS"
+          exit "$failed"

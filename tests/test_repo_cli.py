@@ -63,33 +63,35 @@ class ParserTests(unittest.TestCase):
 
     def test_get_parser_meta_json(self):
         parser = tufup.repo.cli.get_parser()
-        args = 'targets add 1.0 c:\\my_bundle_dir c:\\private_keys'.split()
+        args = ['targets', 'add', '1.0', 'c:\\my_bundle_dir', 'c:\\private_keys']
         with self.subTest(msg='no metadata'):
             self.assertIsNone(parser.parse_args(args).meta)
         json_object = '{"changes": ["line 1", "line2"]}'
         with self.subTest(msg='valid json object'):
             options = parser.parse_args(args + ['-m', json_object])
             self.assertEqual(json.loads(json_object), options.meta)
-        with self.subTest(msg='invalid json'):
-            with self.assertRaises(SystemExit):
-                parser.parse_args(args + ['-m', '{'])
-        with self.subTest(msg='valid json but not an object'):
-            with self.assertRaises(SystemExit):
-                parser.parse_args(args + ['-m', '["item 1", "item 2"]'])
+        with self.assertRaises(TypeError):
+            tufup.repo.cli.json_object('[]')
+        with self.subTest(msg='invalid json'), self.assertRaises(SystemExit):
+            parser.parse_args(args + ['-m', '{'])
+        with self.subTest(msg='valid json but not an object'), self.assertRaises(
+            SystemExit
+        ):
+            parser.parse_args(args + ['-m', '["item 1", "item 2"]'])
 
 
 class CommandTests(TempDirTestCase):
     def setUp(self) -> None:
         super().setUp()
         role_names = ['root', 'targets', 'snapshot', 'timestamp']
-        self.config = dict(
-            app_name='my-app',
-            repo_dir=self.temp_dir_path / 'repo',
-            keys_dir=self.temp_dir_path / 'keys',
-            key_map={name: [name] for name in role_names},
-            encrypted_keys=[],
-            expiration_days={name: 1 for name in role_names},
-        )
+        self.config = {
+            'app_name': 'my-app',
+            'repo_dir': self.temp_dir_path / 'repo',
+            'keys_dir': self.temp_dir_path / 'keys',
+            'key_map': {name: [name] for name in role_names},
+            'encrypted_keys': [],
+            'expiration_days': {name: 1 for name in role_names},
+        }
         mock_return_config = Mock(return_value=self.config)
         mock_keys = Mock()
         mock_keys.create_key_pair = Mock()
@@ -103,20 +105,22 @@ class CommandTests(TempDirTestCase):
         mock_repo.refresh_expiration_date = Mock()
         mock_repo.threshold_sign = Mock()
         mock_repo.publish_changes = Mock()
-        MockRepository = Mock(return_value=mock_repo)  # noqa
+        MockRepository = Mock(return_value=mock_repo)
         MockRepository.load_config = mock_return_config
         MockRepository.from_config = Mock(return_value=mock_repo)
         self.mock_repo = mock_repo
         self.mock_repo_class = MockRepository
 
     def test__cmd_init(self):
-        with patch('tufup.repo.cli.Repository', self.mock_repo_class):
-            with patch('tufup.repo.cli.input_bool', Mock(return_value=True)):
-                with patch(
-                    'tufup.repo.cli._get_config_from_user',
-                    self.mock_repo_class.load_config,
-                ):
-                    tufup.repo.cli._cmd_init(options=argparse.Namespace())
+        with (
+            patch('tufup.repo.cli.Repository', self.mock_repo_class),
+            patch('tufup.repo.cli.input_bool', Mock(return_value=True)),
+            patch(
+                'tufup.repo.cli._get_config_from_user',
+                self.mock_repo_class.load_config,
+            ),
+        ):
+            tufup.repo.cli._cmd_init(options=argparse.Namespace())
         self.mock_repo.initialize.assert_called()
 
     def test__cmd_keys_create(self):
@@ -158,15 +162,15 @@ class CommandTests(TempDirTestCase):
         self.mock_repo.publish_changes.assert_called()
 
     def test__cmd_targets_add(self):
-        kwargs = dict(
-            subcommand='add',
-            app_version='1.0',
-            bundle_dir='dummy',
-            key_dirs=['c:\\my_private_keys'],
-            skip_patch=True,
-            required=False,
-            meta=dict(),
-        )
+        kwargs = {
+            'subcommand': 'add',
+            'app_version': '1.0',
+            'bundle_dir': 'dummy',
+            'key_dirs': ['c:\\my_private_keys'],
+            'skip_patch': True,
+            'required': False,
+            'meta': {},
+        }
         options = argparse.Namespace(**kwargs)
         with patch('tufup.repo.cli.Repository', self.mock_repo_class):
             tufup.repo.cli._cmd_targets(options=options)
@@ -182,7 +186,7 @@ class CommandTests(TempDirTestCase):
         )
 
     def test__cmd_targets_remove_latest(self):
-        kwargs = dict(subcommand='remove-latest', key_dirs=['c:\\my_private_keys'])
+        kwargs = {'subcommand': 'remove-latest', 'key_dirs': ['c:\\my_private_keys']}
         options = argparse.Namespace(**kwargs)
         with patch('tufup.repo.cli.Repository', self.mock_repo_class):
             tufup.repo.cli._cmd_targets(options=options)
@@ -257,17 +261,17 @@ class CommandTests(TempDirTestCase):
 
     def test__get_config_from_user_with_kwargs(self):
         role_names = ['root', 'targets', 'snapshot', 'timestamp']
-        original_kwargs = dict(
-            app_name='my-app',
-            app_version_attr='my_app.__version__',
-            binary_diff='my_module.MyBinaryDiff',
-            repo_dir='repo/dir',
-            keys_dir='keys/dir',
-            key_map={name: [name] for name in role_names},
-            encrypted_keys=['root'],
-            expiration_days={name: 1 for name in role_names},
-            thresholds={name: 1 for name in role_names},
-        )
+        original_kwargs = {
+            'app_name': 'my-app',
+            'app_version_attr': 'my_app.__version__',
+            'binary_diff': 'my_module.MyBinaryDiff',
+            'repo_dir': 'repo/dir',
+            'keys_dir': 'keys/dir',
+            'key_map': {name: [name] for name in role_names},
+            'encrypted_keys': ['root'],
+            'expiration_days': {name: 1 for name in role_names},
+            'thresholds': {name: 1 for name in role_names},
+        }
         default = ''
         with patch('builtins.input', Mock(return_value=default)):
             config_kwargs = tufup.repo.cli._get_config_from_user(**original_kwargs)

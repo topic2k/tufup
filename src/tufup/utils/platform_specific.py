@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile
-from typing import List, Optional, Union
 
 from tufup.utils import remove_path
 
@@ -18,10 +17,10 @@ PLATFORM_SUPPORTED = ON_WINDOWS or ON_MAC
 
 
 def install_update(
-    src_dir: Union[pathlib.Path, str],
-    dst_dir: Union[pathlib.Path, str],
+    src_dir: pathlib.Path | str,
+    dst_dir: pathlib.Path | str,
     purge_dst_dir: bool = False,
-    exclude_from_purge: Optional[List[Union[pathlib.Path, str]]] = None,
+    exclude_from_purge: list[pathlib.Path | str] | None = None,
     **kwargs,
 ):
     r"""
@@ -96,7 +95,7 @@ WIN_BATCH_PREFIX = 'tufup'
 WIN_BATCH_SUFFIX = '.bat'
 
 
-def run_bat_as_admin(file_path: Union[pathlib.Path, str]):
+def run_bat_as_admin(file_path: pathlib.Path | str):
     """
     Request elevation for windows command interpreter (opens UAC prompt) and
     then run the specified .bat file.
@@ -124,17 +123,17 @@ def run_bat_as_admin(file_path: Union[pathlib.Path, str]):
 
 
 def _install_update_win(
-    src_dir: Union[pathlib.Path, str],
-    dst_dir: Union[pathlib.Path, str],
+    src_dir: pathlib.Path | str,
+    dst_dir: pathlib.Path | str,
     purge_dst_dir: bool,
-    exclude_from_purge: List[Union[pathlib.Path, str]],
+    exclude_from_purge: list[pathlib.Path | str],
     as_admin: bool = False,
     batch_template: str = WIN_BATCH_TEMPLATE,
-    batch_template_extra_kwargs: Optional[dict] = None,
-    log_file_name: Optional[str] = None,
-    robocopy_options_override: Optional[List[str]] = None,
+    batch_template_extra_kwargs: dict | None = None,
+    log_file_name: str | None = None,
+    robocopy_options_override: list[str] | None = None,
     process_creation_flags=None,
-    **kwargs,  # noqa
+    **kwargs,
 ):
     """
     Create a batch script that moves files from src to dst, then run the
@@ -176,7 +175,7 @@ def _install_update_win(
     [3]: https://learn.microsoft.com/en-us/windows/win32/procthread/process-creation-flags
     """
     if batch_template_extra_kwargs is None:
-        batch_template_extra_kwargs = dict()
+        batch_template_extra_kwargs = {}
     # collect robocopy options
     if robocopy_options_override is None:
         robocopy_options = list(WIN_ROBOCOPY_OVERWRITE)
@@ -235,10 +234,10 @@ def _install_update_win(
 
 
 def _install_update_mac(
-    src_dir: Union[pathlib.Path, str],
-    dst_dir: Union[pathlib.Path, str],
+    src_dir: pathlib.Path | str,
+    dst_dir: pathlib.Path | str,
     purge_dst_dir: bool,
-    exclude_from_purge: List[Union[pathlib.Path, str]],
+    exclude_from_purge: list[pathlib.Path | str],
     symlinks: bool = False,
     **kwargs,
 ):

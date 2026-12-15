@@ -1,21 +1,21 @@
-from copy import deepcopy
 import logging
 import pathlib
 import shutil
 import sys
 import tempfile
-from typing import Callable, Dict, Iterator, List, Optional, Tuple, Union
+from collections.abc import Callable, Iterator
+from copy import deepcopy
 from urllib import parse
 
 import requests
-from requests.auth import AuthBase
 import tuf
+import tuf.ngclient
+from requests.auth import AuthBase
 from tuf.api import exceptions as tuf_exceptions
 from tuf.api.exceptions import DownloadError, UnsignedMetadataError
-import tuf.ngclient
 from tuf.ngclient.fetcher import FetcherInterface
 
-from tufup.common import BinaryDiff, KEY_REQUIRED, Patcher, TargetMeta
+from tufup.common import KEY_REQUIRED, BinaryDiff, Patcher, TargetMeta
 from tufup.utils.platform_specific import install_update
 
 logger = logging.getLogger(__name__)
@@ -36,10 +36,10 @@ class Client(tuf.ngclient.Updater):
         metadata_base_url: str,
         target_dir: pathlib.Path,
         target_base_url: str,
-        extract_dir: Optional[pathlib.Path] = None,
+        extract_dir: pathlib.Path | None = None,
         refresh_required: bool = False,
-        session_auth: Optional[Dict[str, Union[Tuple[str, str], AuthBase]]] = None,
-        binary_diff: Optional[type[BinaryDiff]] = None,
+        session_auth: dict[str, tuple[str, str] | AuthBase] | None = None,
+        binary_diff: type[BinaryDiff] | None = None,
         **kwargs,
     ):
         """
@@ -68,14 +68,14 @@ class Client(tuf.ngclient.Updater):
         self.refresh_required = refresh_required
         self.current_archive = TargetMeta(name=app_name, version=current_version)
         self.current_archive_local_path = target_dir / self.current_archive.path
-        self.new_archive_local_path: Optional[pathlib.Path] = None
-        self.new_archive_info: Optional[tuf.ngclient.TargetFile] = None
-        self.new_targets: Optional[dict] = None
+        self.new_archive_local_path: pathlib.Path | None = None
+        self.new_archive_info: tuf.ngclient.TargetFile | None = None
+        self.new_targets: dict | None = None
         self.downloaded_target_files = {}
         self.binary_diff = binary_diff
 
     @staticmethod
-    def _load_bootstrap_root(metadata_dir: pathlib.Path) -> Optional[bytes]:
+    def _load_bootstrap_root(metadata_dir: pathlib.Path) -> bytes | None:
         """Return the trusted (local) root metadata bytes, if available.
 
         The tufup client is distributed with a trusted `root.json` file in the
@@ -131,8 +131,8 @@ class Client(tuf.ngclient.Updater):
         return _trusted_target_metas
 
     def get_targetinfo(
-        self, target_path: Union[str, TargetMeta]
-    ) -> Optional[tuf.ngclient.TargetFile]:
+        self, target_path: str | TargetMeta
+    ) -> tuf.ngclient.TargetFile | None:
         """Extend Updater.get_targetinfo to handle TargetMeta input args."""
         if isinstance(target_path, TargetMeta):
             target_path = target_path.target_path_str
@@ -149,8 +149,8 @@ class Client(tuf.ngclient.Updater):
     def download_and_apply_update(
         self,
         skip_confirmation: bool = False,
-        install: Optional[Callable] = None,
-        progress_hook: Optional[Callable] = None,
+        install: Callable | None = None,
+        progress_hook: Callable | None = None,
         **kwargs,
     ):
         """
@@ -192,10 +192,10 @@ class Client(tuf.ngclient.Updater):
 
     def check_for_updates(
         self,
-        pre: Optional[str] = None,
+        pre: str | None = None,
         patch: bool = True,
         ignore_required: bool = False,
-    ) -> Optional[TargetMeta]:
+    ) -> TargetMeta | None:
         """
         Check if any updates are available, based on current app version.
 
@@ -218,7 +218,7 @@ class Client(tuf.ngclient.Updater):
         `ignore_required=True`.
         """
         # invalid pre-release specifiers are ignored, with a warning
-        pre_map = dict(a='abrc', b='brc', rc='rc')
+        pre_map = {'a': 'abrc', 'b': 'brc', 'rc': 'rc'}
         prereleases = pre_map.get(pre, '')
         if pre and not prereleases:
             logger.warning(f'ignoring invalid pre-release specifier: "{pre}"')
@@ -233,12 +233,12 @@ class Client(tuf.ngclient.Updater):
             return None
         # check for new target files (archives and patches)
         logger.debug(f'current archive: {self.current_archive.filename}')
-        all_new_targets = dict(
-            (target_meta, self.get_targetinfo(target_meta))
+        all_new_targets = {
+            target_meta: self.get_targetinfo(target_meta)
             for target_meta in self.trusted_target_metas
             if target_meta.name == self.current_archive.name
             and target_meta.version > self.current_archive.version
-        )
+        }
         logger.debug(f'{len(all_new_targets)} new *targets* found')
         # determine latest archive, filtered by the specified pre-release level
         new_archives = dict(
@@ -254,12 +254,15 @@ class Client(tuf.ngclient.Updater):
             # of new archives, except when there are new "required" archives,
             # in which case we must update to the first "required" archive encountered
             for archive_meta, archive_info in sorted(new_archives.items()):
-                if not ignore_required and archive_meta.custom_internal:
-                    if archive_meta.custom_internal.get(KEY_REQUIRED):
-                        logger.debug(f'required update found: {archive_meta.version}')
-                        break
-            new_archive_meta = archive_meta  # noqa
-            self.new_archive_info = archive_info  # noqa
+                if (
+                    not ignore_required
+                    and archive_meta.custom_internal
+                    and archive_meta.custom_internal.get(KEY_REQUIRED)
+                ):
+                    logger.debug(f'required update found: {archive_meta.version}')
+                    break
+            new_archive_meta = archive_meta
+            self.new_archive_info = archive_info
             self.new_archive_local_path = pathlib.Path(
                 self.target_dir, new_archive_meta.path.name
             )
@@ -303,7 +306,7 @@ class Client(tuf.ngclient.Updater):
             logger.debug('no new archives found')
         return new_archive_meta
 
-    def _download_updates(self, progress_hook: Optional[Callable]) -> bool:
+    def _download_updates(self, progress_hook: Callable | None) -> bool:
         # download the new targets selected in check_for_updates
         for target_meta, target_file in self.new_targets.items():
             # check if the target file has already been downloaded
@@ -342,7 +345,7 @@ class Client(tuf.ngclient.Updater):
             else:
                 # reconstruct full archive from patch(es)
                 if not all(
-                    target.is_patch for target in self.downloaded_target_files.keys()
+                    target.is_patch for target in self.downloaded_target_files
                 ):
                     raise ValueError('all downloaded targets must be patches')
                 Patcher.patch_and_verify(
@@ -351,15 +354,17 @@ class Client(tuf.ngclient.Updater):
                     patch_targets=self.downloaded_target_files,
                     binary_diff=self.binary_diff,
                 )
-        except Exception as e:
+        # Custom binary diff implementations may raise arbitrary exceptions;
+        # preserve the failed-target and abort behavior for all of them.
+        except Exception:
             # rename all failed targets in order to skip them (patches) or retry
             # them (archive) on the next run
-            for target, file_path in self.downloaded_target_files.items():
+            for file_path in self.downloaded_target_files.values():
                 renamed_path = file_path.replace(
                     file_path.with_suffix(file_path.suffix + SUFFIX_FAILED)
                 )
                 logger.debug(f'update failed: target renamed to {renamed_path}')
-            logger.error(f'update aborted: {e}')
+            logger.exception('update aborted')
             return
         # extract archive to temporary directory
         if self.extract_dir is None:
@@ -405,14 +410,14 @@ class RequestsFetcher(FetcherInterface):
         self,
         socket_timeout: int = 30,
         chunk_size: int = 400000,
-        app_user_agent: Optional[str] = None,
+        app_user_agent: str | None = None,
     ) -> None:
         # NOTE: We use a separate requests.Session per scheme+hostname
         # combination, in order to reuse connections to the same hostname to
         # improve efficiency, but avoiding sharing state between different
         # hosts-scheme combinations to minimize subtle security issues.
         # Some cookies may not be HTTP-safe.
-        self._sessions: Dict[Tuple[str, str], requests.Session] = {}
+        self._sessions: dict[tuple[str, str], requests.Session] = {}
 
         # Default settings
         self.socket_timeout: int = socket_timeout  # seconds
@@ -512,7 +517,7 @@ class RequestsFetcher(FetcherInterface):
 class AuthRequestsFetcher(RequestsFetcher):
     def __init__(
         self,
-        session_auth: Optional[Dict[str, Union[Tuple[str, str], AuthBase]]] = None,
+        session_auth: dict[str, tuple[str, str] | AuthBase] | None = None,
     ) -> None:
         """
         This extends the default tuf RequestsFetcher, so we can specify
@@ -555,14 +560,14 @@ class AuthRequestsFetcher(RequestsFetcher):
 
         The hook must accept two kwargs: bytes_downloaded and bytes_expected
         """
+        bytes_downloaded = 0
 
-        def progress(
-            bytes_new: int,
-            _cache: List[int] = [],  # noqa: mutable default intentional
-        ):
-            # mutable default is used to keep track of downloaded chunk sizes
-            _cache.append(bytes_new)
-            return hook(bytes_downloaded=sum(_cache), bytes_expected=bytes_expected)
+        def progress(bytes_new: int):
+            nonlocal bytes_downloaded
+            bytes_downloaded += bytes_new
+            return hook(
+                bytes_downloaded=bytes_downloaded, bytes_expected=bytes_expected
+            )
 
         self._progress = progress
 

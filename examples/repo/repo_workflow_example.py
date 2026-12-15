@@ -70,31 +70,31 @@ TARGETS_DIR = REPO_DIR / DEFAULT_TARGETS_DIR_NAME
 
 if _UPDATE_TEST_DATA is not None:
     # start with clean slate
-    dirs_to_clean = dict(
-        keys=[KEYS_DIR, META_DIR],  # metadata depends on keys, so remove both
-        metadata=[META_DIR],
-        targets=[TARGETS_DIR, META_DIR],  # metadata depends on targets, so remove both
-        all=[KEYS_DIR, META_DIR, TARGETS_DIR],
-    )
+    dirs_to_clean = {
+        'keys': [KEYS_DIR, META_DIR],  # metadata depends on keys, so remove both
+        'metadata': [META_DIR],
+        'targets': [TARGETS_DIR, META_DIR],  # metadata depends on targets, so remove both
+        'all': [KEYS_DIR, META_DIR, TARGETS_DIR],
+    }
     for dir_path in dirs_to_clean.get(_UPDATE_TEST_DATA, []):
         for path in dir_path.iterdir():
             if path.suffix in ['.gz', '.patch', '.json']:
                 path.unlink()
 
 # Settings
-EXPIRATION_DAYS = dict(
-    root=TEST_DATA_EXPIRATION_DAYS or 365,
-    targets=TEST_DATA_EXPIRATION_DAYS or 100,
-    snapshot=TEST_DATA_EXPIRATION_DAYS or 7,
-    timestamp=TEST_DATA_EXPIRATION_DAYS or 1,
-)
-THRESHOLDS = dict(root=2, targets=1, snapshot=1, timestamp=1)
+EXPIRATION_DAYS = {
+    'root': TEST_DATA_EXPIRATION_DAYS or 365,
+    'targets': TEST_DATA_EXPIRATION_DAYS or 100,
+    'snapshot': TEST_DATA_EXPIRATION_DAYS or 7,
+    'timestamp': TEST_DATA_EXPIRATION_DAYS or 1,
+}
+THRESHOLDS = {'root': 2, 'targets': 1, 'snapshot': 1, 'timestamp': 1}
 KEY_MAP = copy.deepcopy(DEFAULT_KEY_MAP)
 KEY_MAP['root'].append('root_two')  # use two keys for root
 ENCRYPTED_KEYS = ['root', 'root_two', 'targets']
 
 # Custom metadata (for example, a list of changes)
-DUMMY_METADATA = dict(changes=['this has changed', 'that has changed', '...'])
+DUMMY_METADATA = {'changes': ['this has changed', 'that has changed', '...']}
 
 
 # By default, tufup uses bsdiff4 to create patches, but we can override that.
@@ -167,7 +167,6 @@ repo.threshold_sign(role_name='root', private_key_dirs=[OFFLINE_DIR_2])
 new_versions = ['2.0', '3.0rc0', '4.0a0']
 for new_version in new_versions:
     # Time goes by
-    ...
 
     # Initialize repo from config
     repo = Repository.from_config()
@@ -195,7 +194,6 @@ for new_version in new_versions:
     repo.publish_changes(private_key_dirs=[OFFLINE_DIR_1, OFFLINE_DIR_2, ONLINE_DIR])
 
 # Time goes by
-...
 
 # Initialize repo from config
 repo = Repository.from_config()
@@ -205,7 +203,6 @@ repo.refresh_expiration_date(role_name='snapshot', days=9)
 repo.publish_changes(private_key_dirs=[ONLINE_DIR])
 
 # Time goes by
-...
 
 # Rotate root key (new key is not encrypted, for convenience only)
 new_private_key_path = OFFLINE_DIR_2 / 'root_three'
