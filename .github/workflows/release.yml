@@ -1,0 +1,144 @@
+name: create GitHub release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  create-release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.10"
+
+      - name: Install build dependencies
+        run: python -m pip install build
+
+      - name: Build wheel
+        run: python -m build --wheel --outdir dist
+
+      - name: Validate wheel and read release version
+        id: wheel
+        run: |
+          python - <<'PY'
+          import re
+          import os
+          import zipfile
+          from email.parser import Parser
+          from pathlib import Path
+
+          wheels = list(Path('dist').glob('*.whl'))
+          if len(wheels) != 1:
+              raise SystemExit(f'Expected exactly one wheel, found {len(wheels)}')
+
+          wheel = wheels[0]
+          if not wheel.name.endswith('-py3-none-any.whl'):
+              raise SystemExit(f'Expected a platform-independent wheel, got {wheel.name}')
+
+          with zipfile.ZipFile(wheel) as archive:
+              metadata_files = [
+                  name for name in archive.namelist()
+                  if '.dist-info/' in name and name.endswith('/METADATA')
+              ]
+              if len(metadata_files) != 1:
+                  raise SystemExit('Expected exactly one wheel METADATA file')
+              metadata = Parser().parsestr(archive.read(metadata_files[0]).decode())
+
+          if metadata['Name'].lower() != 'tufup':
+              raise SystemExit(f"Unexpected package name: {metadata['Name']}")
+          if metadata['Requires-Python'] != '>=3.10':
+              raise SystemExit(
+                  f"Unexpected Python requirement: {metadata['Requires-Python']}"
+              )
+
+          version = metadata['Version']
+          if not re.fullmatch(r'[A-Za-z0-9.!+_-]+', version):
+              raise SystemExit(f'Unsafe release version: {version}')
+
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write(f'version={version}\n')
+          PY
+
+      - name: Create SHA-256 checksums
+        run: cd dist && sha256sum *.whl > SHA256SUMS
+
+      - name: Generate build provenance attestation
+        id: attest
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/SHA256SUMS
+
+      - name: Include attestation bundle with release files
+        env:
+          BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+        run: cp "$BUNDLE_PATH" dist/attestation.json
+
+      - name: Verify release artifact attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNER_WORKFLOW: ${{ github.repository }}/.github/workflows/release.yml
+          SOURCE_DIGEST: ${{ github.sha }}
+        run: |
+          for artifact in dist/*.whl dist/SHA256SUMS; do
+            gh attestation verify "$artifact" \
+              --repo "$GITHUB_REPOSITORY" \
+              --bundle dist/attestation.json \
+              --signer-workflow "$SIGNER_WORKFLOW" \
+              --source-digest "$SOURCE_DIGEST"
+          done
+
+      - name: Ensure release tag does not already exist
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.wheel.outputs.version }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists"
+            exit 1
+          fi
+
+          refs=$(git ls-remote --refs origin "refs/tags/$TAG")
+          if [[ -n "$refs" ]]; then
+            echo "::error::Tag $TAG already exists"
+            exit 1
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          VERSION: ${{ steps.wheel.outputs.version }}
+        run: |
+          NOTES_FILE="release-notes/$VERSION.md"
+          NOTES_ARGS=()
+          if [[ -f "$NOTES_FILE" ]]; then
+            NOTES_ARGS+=(--notes-file "$NOTES_FILE")
+          else
+            NOTES_ARGS+=(--generate-notes)
+          fi
+
+          gh release create "$TAG" \
+            dist/*.whl dist/SHA256SUMS dist/attestation.json \
+            --target "$GITHUB_SHA" \
+            --title "tufup $VERSION" \
+            "${NOTES_ARGS[@]}" \
+            --repo "$GITHUB_REPOSITORY"

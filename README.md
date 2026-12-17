@@ -43,6 +43,17 @@ The example repository shows how to integrate the `tufup` client into your app, 
 
 If you are upgrading an existing project from an older `tufup` release (based on `python-tuf` 4 or earlier) to the current release (built on `python-tuf` 7), please read the [upgrade guide][23]. It describes the breaking changes (most notably the new key file format) and how to migrate your repository and client.
 
+## Verifying tufup release artifacts
+
+GitHub releases include a wheel, `SHA256SUMS`, and `attestation.json`. Before publishing, the release workflow verifies that both the wheel and checksum file have valid GitHub provenance from this repository's release workflow and the commit used for the build. You can also verify downloaded assets yourself with the [GitHub CLI](https://cli.github.com/) from the directory containing the files (replace the wheel filename with the one from the release):
+
+```
+gh attestation verify tufup-0.11.0-py3-none-any.whl --repo topic2k/tufup7 --bundle attestation.json --signer-workflow topic2k/tufup7/.github/workflows/release.yml
+gh attestation verify SHA256SUMS --repo topic2k/tufup7 --bundle attestation.json --signer-workflow topic2k/tufup7/.github/workflows/release.yml
+```
+
+Successful verification confirms the files match the signed provenance and expected workflow identity; it does not assess the safety of the code in the wheel.
+
 ## Questions and Issues
 
 If you have questions about `tufup`, or need help getting started, please start a [new Q&A discussion][22], or post a question on [Stack Overflow][13].
