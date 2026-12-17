@@ -1,0 +1,46 @@
+name: Test macOS Python versions
+description: Run the unittest suite on supported Python versions in isolated environments.
+inputs:
+  python-versions:
+    description: Newline-separated Python versions to test.
+    required: false
+    default: |
+      3.10
+      3.11
+      3.12
+      3.13
+      3.14
+      3.15
+runs:
+  using: composite
+  steps:
+    - name: Set up Python versions
+      uses: actions/setup-python@v6
+      with:
+        python-version: ${{ inputs.python-versions }}
+    - name: Test each Python version
+      shell: bash
+      env:
+        PYTHON_VERSIONS: ${{ inputs.python-versions }}
+      run: |
+        failed=0
+        while IFS= read -r version; do
+          [ -n "$version" ] || continue
+          echo "::group::Python $version"
+          venv_path="$RUNNER_TEMP/venv-$version"
+          if ! "python$version" -m venv "$venv_path"; then
+            echo "::error::Failed to create virtual environment for Python $version"
+            failed=1
+          elif ! "$venv_path/bin/python" -m pip install --upgrade pip; then
+            echo "::error::Failed to upgrade pip for Python $version"
+            failed=1
+          elif ! "$venv_path/bin/python" -m pip install -r requirements.txt; then
+            echo "::error::Failed to install dependencies for Python $version"
+            failed=1
+          elif ! "$venv_path/bin/python" -m unittest; then
+            echo "::error::Tests failed for Python $version"
+            failed=1
+          fi
+          echo "::endgroup::"
+        done <<< "$PYTHON_VERSIONS"
+        exit "$failed"
