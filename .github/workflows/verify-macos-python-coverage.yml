@@ -1,0 +1,51 @@
+name: Verify macOS Python coverage
+
+on:
+  push:
+    branches:
+      - codex/verify-macos-python-test-coverage
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.runner }} / ${{ matrix.scenario }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26-intel, macos-latest]
+        scenario: [complete, missing, failing]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Omit the Python 3.12 test run
+        if: matrix.scenario == 'missing'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          action = Path(".github/actions/test-macos/action.yml")
+          content = action.read_text()
+          loop = '        for version in "${versions[@]}"; do\n'
+          assert content.count(loop) == 1
+          omission = '          [[ "$version" != "3.12" ]] || continue\n'
+          action.write_text(content.replace(loop, loop + omission))
+          PY
+      - name: Add an intentional test failure on Python 3.12
+        if: matrix.scenario == 'failing'
+        shell: bash
+        run: |
+          cat > test_ci_intentional_failure.py <<'PY'
+          import sys
+          import unittest
+
+
+          @unittest.skipUnless(sys.version_info[:2] == (3, 12), "Only fail on Python 3.12")
+          class CiIntentionalFailure(unittest.TestCase):
+              def test_intentional_failure(self):
+                  self.fail("Intentional macOS test failure on Python 3.12")
+          PY
+      - uses: ./.github/actions/test-macos
