@@ -23,24 +23,40 @@ runs:
       env:
         PYTHON_VERSIONS: ${{ inputs.python-versions }}
       run: |
-        failed=0
+        # Keep the version list off stdin while setup and tests are running.
+        versions=()
         while IFS= read -r version; do
           [ -n "$version" ] || continue
+          versions+=("$version")
+        done <<< "$PYTHON_VERSIONS"
+        if [ "${#versions[@]}" -eq 0 ]; then
+          echo "::error::No Python versions were specified"
+          exit 1
+        fi
+
+        successful_versions=()
+        for version in "${versions[@]}"; do
           echo "::group::Python $version"
           venv_path="$RUNNER_TEMP/venv-$version"
+          venv_python="$venv_path/bin/python"
           if ! "python$version" -m venv "$venv_path"; then
             echo "::error::Failed to create virtual environment for Python $version"
-            failed=1
-          elif ! "$venv_path/bin/python" -m pip install --upgrade pip; then
+          elif ! "$venv_python" --version; then
+            echo "::error::Failed to read the Python version for $version"
+          elif ! "$venv_python" -m pip install --upgrade pip; then
             echo "::error::Failed to upgrade pip for Python $version"
-            failed=1
-          elif ! "$venv_path/bin/python" -m pip install -r requirements.txt; then
+          elif ! "$venv_python" -m pip install -r requirements.txt; then
             echo "::error::Failed to install dependencies for Python $version"
-            failed=1
-          elif ! "$venv_path/bin/python" -m unittest; then
+          elif ! "$venv_python" -m unittest; then
             echo "::error::Tests failed for Python $version"
-            failed=1
+          else
+            successful_versions+=("$version")
           fi
           echo "::endgroup::"
-        done <<< "$PYTHON_VERSIONS"
-        exit "$failed"
+        done
+
+        echo "Successful Python test runs: ${#successful_versions[@]}/${#versions[@]} (${successful_versions[*]})"
+        if [ "${#successful_versions[@]}" -ne "${#versions[@]}" ]; then
+          echo "::error::Expected successful test runs for Python versions ${versions[*]}"
+          exit 1
+        fi
